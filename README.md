@@ -2,9 +2,15 @@
 
 Two complete firmwares in internal flash: **Meshtastic** and **MeshCore**, each with a CAIRN-inspired touchscreen and HamView. **Modes** changes protocol with a reboot; routine switching does not back up or restore SD images.
 
-**[Open the web flasher](https://rf-yvy.github.io/CAIRN_dual_hamview/)** · **[Download the release](https://github.com/RF-YVY/CAIRN_dual_hamview/releases/tag/sensecap-v0.1.5-preview)**
+**[Open the web flasher](https://rf-yvy.github.io/CAIRN_dual_hamview/)** · **[Download the release](https://github.com/RF-YVY/CAIRN_dual_hamview/releases/tag/sensecap-v0.1.6-preview)**
 
 This is an independent implementation, not the original CAIRN firmware. Full CAIRN feature parity is not claimed. The inherited `docs/` tree and [upstream README](reference/CAIRN-upstream-README.md) describe the upstream CAIRN project; they are not this build's support matrix.
+
+[SenseCAP touchscreen guide and screenshots](docs/sensecap-ui.md) · [What changed in 0.1.6](docs/sensecap-0.1.6-release.md)
+
+| MeshCore tools | Channel bots | Spectrum and waterfall |
+| --- | --- | --- |
+| <img src="docs/screens/sensecap/meshcore-tools.png" width="230" alt="MeshCore Tools menu"> | <img src="docs/screens/sensecap/meshcore-channel-bots.png" width="230" alt="MeshCore Channel bots settings"> | <img src="docs/screens/sensecap/meshcore-spectrum.png" width="230" alt="MeshCore spectrum and waterfall"> |
 
 ## Supported hardware
 
@@ -29,10 +35,18 @@ Download the factory image from Releases, close other serial applications, and r
 
 ```sh
 python -m pip install esptool
-python -m esptool --chip esp32s3 --port YOUR_PORT --baud 460800 write-flash 0x0 sensecap-dual-0.1.5-preview.factory.bin
+python -m esptool --chip esp32s3 --port YOUR_PORT --baud 460800 write-flash 0x0 sensecap-dual-0.1.6-preview.factory.bin
 ```
 
 The full 8 MB factory image contains both applications, fresh filesystems and erased user settings storage. Checking or unchecking a browser's optional erase prompt does not turn this image into a preserving update. Generic OTA replacement is disabled because the other application slot holds the other protocol.
+
+### Update MeshCore on an existing resident installation
+
+Users already running the documented 8 MB dual-firmware layout can update only the MeshCore application using the release's `meshcore.bin`. This writes the MeshCore slot and preserves both protocols' settings and filesystems. Verify the [resident flash layout](#resident-flash-layout) before choosing this update path.
+
+```sh
+python -m esptool --chip esp32s3 --port YOUR_PORT --baud 460800 write-flash 0x3F0000 meshcore.bin
+```
 
 ## Standard setup and node names
 
@@ -54,6 +68,17 @@ The current inherited Meshtastic on-device name editor can clear the IsLicensed 
 Use the official region/modem and channel settings appropriate to your network. This image still has the hardware/frequency limits listed above. MeshCore has one friendly node name; Meshtastic has separate short and long names. After a MeshCore rename, restart to refresh its BLE advertising name and observer label. The MeshCore firmware remains a Companion: observer uploading does not make it a repeater or room server. Its USB connection speaks the companion protocol rather than a bare serial repeater console.
 
 Setup references: [MeshCore companion setup](https://nodakmesh.org/meshcore/setup), [Meshtastic initial configuration](https://meshtastic.org/docs/getting-started/initial-config/), [Meshtastic User configuration](https://meshtastic.org/docs/configuration/radio/user/), and [Meshtastic configuration](https://meshtastic.org/docs/configuration/).
+
+### MeshCore channel bots
+
+Add `#test` and `#wx` to the SenseCAP and the companion radios that will use them. Open **Tools → Channel bots**, enable replies, then tap **Save**. The switch defaults to off.
+
+| Channel | Send from another radio | SenseCAP reply |
+| --- | --- | --- |
+| `#test` | `test` | The node name and location followed by `received your test.` This works offline. |
+| `#wx` | `wx 38652` | Current conditions and tomorrow's high, low, and conditions in Fahrenheit. The SenseCAP uses its own Wi-Fi and synchronized clock. |
+
+Enter a public town and state under **Tools → Channel bots**. A blank field shares the SenseCAP's saved coordinates in `#test` replies when a position is available. With neither setting, the reply contains the node name alone. Weather uses [Zippopotam.us](https://api.zippopotam.us/) for ZIP lookup and [Open-Meteo](https://open-meteo.com/en/docs) for the forecast.
 
 ### Observer map location
 

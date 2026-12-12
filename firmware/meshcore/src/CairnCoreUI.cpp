@@ -1,5 +1,6 @@
 #include "CairnCoreUI.h"
 #include "CairnArchive.h"
+#include "CairnChannelBots.h"
 #include "CairnCompanion.h"
 #include "CairnDashboard.h"
 #include "CairnJournal.h"
@@ -71,6 +72,7 @@ enum class Page {
     MapSettings,
     Observer,
     Announce,
+    ChannelBots,
     Count
 };
 
@@ -345,6 +347,26 @@ void observeMeshFrame(const uint8_t *frame, size_t length)
         snprintf(nodeStatus, sizeof(nodeStatus), "Status response received: %u bytes.", unsigned(length - 8));
 }
 
+bool queueChat(const char *text, const ContactInfo *contact, uint8_t index, const ChannelDetails &channel)
+{
+    const uint32_t timestamp = rtc_clock.getCurrentTimeUnique();
+    uint8_t command[MAX_FRAME_SIZE] = {};
+    command[0] = contact ? 2 : 3;
+    command[2] = contact ? 0 : index;
+    memcpy(command + 3, &timestamp, sizeof(timestamp));
+    const unsigned offset = contact ? 13 : 7;
+    if (contact)
+        memcpy(command + 7, contact->id.pub_key, 6);
+    const size_t length = strlen(text);
+    memcpy(command + offset, text, length);
+    const auto id = messageJournal.add(contact ? contact->name : channel.name, text, timestamp,
+                                       contact ? contact->id.pub_key : nullptr, contact ? 255 : index, true);
+    if (localInterface.submit(command, offset + length, sentResponse, reinterpret_cast<void *>(uintptr_t(id))))
+        return true;
+    messageJournal.update(id, CairnJournal::Failed);
+    return false;
+}
+
 void sendChat(lv_event_t *)
 {
     const char *text = lv_textarea_get_text(composeField);
@@ -353,25 +375,12 @@ void sendChat(lv_event_t *)
         lv_label_set_text(viewStatus, "Enter a message of 1 to 148 UTF-8 bytes.");
         return;
     }
-    const uint32_t timestamp = rtc_clock.getCurrentTimeUnique();
-    uint8_t command[MAX_FRAME_SIZE] = {};
-    command[0] = directChat ? 2 : 3;
-    command[2] = directChat ? 0 : selectedChannel;
-    memcpy(command + 3, &timestamp, sizeof(timestamp));
-    const unsigned offset = directChat ? 13 : 7;
-    if (directChat)
-        memcpy(command + 7, selectedContact.id.pub_key, 6);
-    memcpy(command + offset, text, length);
     ChannelDetails channel{};
     if (!directChat && !coreMesh->getChannel(selectedChannel, channel)) {
         lv_label_set_text(viewStatus, "Channel unavailable.");
         return;
     }
-    const auto id =
-        messageJournal.add(directChat ? selectedContact.name : channel.name, text, timestamp,
-                           directChat ? selectedContact.id.pub_key : nullptr, directChat ? 255 : selectedChannel, true);
-    if (!localInterface.submit(command, offset + length, sentResponse, reinterpret_cast<void *>(uintptr_t(id)))) {
-        messageJournal.update(id, CairnJournal::Failed);
+    if (!queueChat(text, directChat ? &selectedContact : nullptr, selectedChannel, channel)) {
         lv_label_set_text(viewStatus, "Radio command busy. Try again.");
         return;
     }
@@ -681,7 +690,8 @@ void showPage(Page page)
                             "Position",  "Settings",        "Hardware",  "Appearance",  "System",        "Files",
                             "File",      "Conversation",    "History",   "Node",        "Channel",       "Radio protocol",
                             "Bluetooth", "Wi-Fi companion", "Edit text", "Delete file", "New text file", "Spectrum / waterfall",
-                            "Tools",     "Export history",  "Maps",      "Map source",  "Observer",      "Announce identity"};
+                            "Tools",     "Export history",  "Maps",      "Map source",  "Observer",      "Announce identity",
+                            "Channel bots"};
     static_assert(sizeof(titles) / sizeof(titles[0]) == unsigned(Page::Count), "Page titles out of sync");
     lv_obj_t *title = label(body, titles[static_cast<int>(page)], TEAL);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_28, 0);
@@ -1001,7 +1011,14 @@ void showPage(Page page)
         viewStatus = label(body, "");
     } else if (page == Page::Observer) {
         runtimeStatus = label(body, "", TEAL);
-        label(body, "Upload heard packets and signal measurements to your chosen MQTT observer service.");
+        label(body, "Upload heard packets and signal measurements to an MQTT observer service.");
+        button(body, CairnObserver::meshMapperEnabled() ? "Disable MeshMapper (GTR)" : "Enable MeshMapper (GTR)",
+               [](lv_event_t *) {
+                   if (CairnObserver::saveMeshMapper(!CairnObserver::meshMapperEnabled()))
+                       showPage(Page::Observer);
+                   else if (viewStatus)
+                       lv_label_set_text(viewStatus, "Could not save MeshMapper setting.");
+               });
         const auto config = CairnObserver::configuration();
         auto *fields = new ObserverFields{};
         label(body, "Enable observer uploads");
@@ -1017,7 +1034,7 @@ void showPage(Page page)
         fields->tls = lv_switch_create(body);
         if (config.tls)
             lv_obj_add_state(fields->tls, LV_STATE_CHECKED);
-        label(body, "MQTT TCP/TLS only; WebSocket URLs are not supported. Common ports: 1883 plain, 8883 TLS.");
+        label(body, "Custom broker uses MQTT TCP or TLS. Common ports: 1883 plain, 8883 TLS.");
         fields->region = field(body, "Region (when used in the topic)", config.region, 16);
         lv_textarea_set_accepted_chars(fields->region, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
         fields->topic = field(body, "Publish topic template", config.topic, 191);
@@ -1315,11 +1332,35 @@ void showPage(Page page)
                                      ? "Location choice is saved when you announce. No delivery acknowledgement is expected."
                                      : "Save your radio settings before announcing.");
         button(body, "Saved position", [](lv_event_t *) { showPage(Page::Position); });
+    } else if (page == Page::ChannelBots) {
+        label(body, "Enable channel replies");
+        auto *enabled = lv_switch_create(body);
+        if (CairnChannelBots::enabled())
+            lv_obj_add_state(enabled, LV_STATE_CHECKED);
+        auto *location = field(body, "Town and state (public)", CairnChannelBots::location(),
+                               CairnChannelBots::MAX_LOCATION_BYTES);
+        label(body, "A blank town and state shares your saved coordinates in #test replies.");
+        auto **fields = new lv_obj_t *[2]{enabled, location};
+        label(body, "#test: send test for an acknowledgement.");
+        label(body, "#wx: send wx followed by a 5-digit US ZIP. Weather uses this radio's Wi-Fi.");
+        auto *save = button(body, "Save", [](lv_event_t *event) {
+            auto **fields = static_cast<lv_obj_t **>(lv_event_get_user_data(event));
+            const char *location = lv_textarea_get_text(fields[1]);
+            const bool ok = CairnChannelBots::save(lv_obj_has_state(fields[0], LV_STATE_CHECKED), location);
+            closeKeyboard();
+            lv_label_set_text(viewStatus, ok ? "Channel bot settings saved." : "Could not save channel bot settings.");
+        }, fields);
+        lv_obj_add_event_cb(save, [](lv_event_t *event) {
+            delete[] static_cast<lv_obj_t **>(lv_event_get_user_data(event));
+        }, LV_EVENT_DELETE, fields);
+        viewStatus = label(body, "");
     } else if (page == Page::Tools) {
         auto *announce = button(body, "Announce identity", [](lv_event_t *) { showPage(Page::Announce); });
         lv_obj_set_width(announce, LV_PCT(100));
         auto *observer = button(body, "Observer / analyzer", [](lv_event_t *) { showPage(Page::Observer); });
         lv_obj_set_width(observer, LV_PCT(100));
+        auto *bots = button(body, "Channel bots", [](lv_event_t *) { showPage(Page::ChannelBots); });
+        lv_obj_set_width(bots, LV_PCT(100));
         const char *names[] = {"Spectrum / waterfall", "Files",    "Export messages",
                                "Connections",          "Position", "System / node name"};
         const Page routes[] = {Page::Spectrum, Page::Files, Page::ExportHistory, Page::Network, Page::Map, Page::System};
@@ -1632,7 +1673,12 @@ class MessageListener : public MyMesh::Listener
     }
     void onChannelMessageRecv(mesh::Packet *, ChannelDetails &channel, const char *text) override
     {
-        add(channel.name, text, rtc_clock.getCurrentTime(), nullptr, coreMesh->findChannelIdx(channel.channel));
+        const uint8_t index = coreMesh->findChannelIdx(channel.channel);
+        add(channel.name, text, rtc_clock.getCurrentTime(), nullptr, index);
+        if (index < MAX_GROUP_CHANNELS && CairnRadioSetup::confirmed()) {
+            const auto *prefs = coreMesh->getNodePrefs();
+            CairnChannelBots::receive(index, channel, text, prefs->node_name, prefs->node_lat, prefs->node_lon);
+        }
     }
     void onACKRecv(uint32_t ack) override { messageJournal.acknowledge(ack); }
     void onQueueSizeChanged(int) override {}
@@ -1728,6 +1774,7 @@ bool coreUiBegin(MyMesh &core, DataStore &store)
     if (!concurrency::OSThread::startAll())
         return false;
     core.setListener(&listener);
+    CairnChannelBots::begin();
     localInterface.setObserver(observeMeshFrame);
     lv_timer_create(refresh, 1000, nullptr);
     initialized = true;
@@ -1771,6 +1818,15 @@ void coreUiSetReady(bool ready, const char *status)
 
 void coreUiLoop()
 {
+    CairnChannelBots::Reply reply;
+    if (CairnChannelBots::peek(reply) && !CairnRadioTools::active() && localInterface.canSubmit()) {
+        ChannelDetails channel{};
+        if (!meshReady || !CairnRadioSetup::confirmed() || !coreMesh->getChannel(reply.index, channel) ||
+            strcmp(reply.channel.name, channel.name) ||
+            memcmp(reply.channel.channel.secret, channel.channel.secret, sizeof(channel.channel.secret)) ||
+            queueChat(reply.text, nullptr, reply.index, channel))
+            CairnChannelBots::pop();
+    }
     unsigned tile;
     while (CairnMap::poll(tile)) {
         if (activePage == Page::Map && mapImages[tile]) {

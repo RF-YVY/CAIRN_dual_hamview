@@ -1,13 +1,16 @@
 {
   "passed": true,
-  "filesScanned": 3049,
-  "personalMarkerMatches": 0,
-  "knownDeviceIdentityKeyMatches": 0,
-  "userSettingsArea": "erased",
-  "meshtasticFiles": [],
-  "meshcoreFiles": [
-    "/meshcore.profile"
-  ],
-  "largestFileBytes": 8388608,
-  "scope": "Current publishable tree and release images; existing Git history is not rewritten."
+  "version": "0.1.6-preview",
+  "releaseChecks": {
+    "userSettingsArea": "erased",
+    "filesystemImages": "byte-identical to the verified 0.1.5-preview clean filesystems",
+    "meshtasticFiles": [],
+    "meshcoreFiles": [
+      "/meshcore.profile"
+    ],
+    "meshcoreBuild": "public build compiled from source without an attached device or a user filesystem",
+    "operatorNameAndHardwareMacInMeshCoreImage": false,
+    "sourceDiagnosticPathsNormalized": 45
+  },
+  "scope": "Firmware distribution for this version."
 }

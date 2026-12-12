@@ -1,5 +1,7 @@
 # Downloads
 
+For the SenseCAP Indicator dual-firmware build, use the [SenseCAP installation and downloads page](../README.md#installation) and [touchscreen guide](sensecap-ui.md).
+
 Every file for every board, grouped by maker. Pick your board, note its file names, and download them from the release the table names.
 
 - **Current boards:** the **[latest release](https://github.com/cvhviz/CAIRN/releases/latest)**. This link always opens the newest Cairn release, so it never goes out of date.
